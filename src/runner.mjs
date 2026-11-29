@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { recommend, chooseModel, MODELS, nextDecision, POLICY_VERSION, validateLevel, LEVELS } from './policy.mjs';
+import { planModel } from './claude-plan.mjs';
 import { verify, validateCommand } from './verify.mjs';
 import { repositoryFacts } from './repository.mjs';
 
@@ -38,7 +39,7 @@ export async function runTask(options, { adapter, store, verifyFn = verify } = {
   const facts = await repositoryFacts(cwd, prompt);
   const provider = adapter.capabilities.id;
   const prediction = recommend({prompt,provider:Object.hasOwn(MODELS,provider)?provider:'generic',facts,maxEffort,allowFast});
-  let model = options.model === 'auto' ? chooseModel(provider,prediction.tier) : options.model;
+  let model = options.model === 'auto' ? await planModel(provider,chooseModel(provider,prediction.tier),{...process.env,...env}) : options.model;
   const modelSelection = options.model === 'auto' && model !== undefined ? 'automatic' : model !== undefined ? 'pinned' : 'default';
   let effort = options.effort && options.effort !== 'auto' ? validateLevel(options.effort) : prediction.effort;
   if (!adapter.capabilities.levels.includes(effort)) throw new Error('Selected adapter does not support this effort.');

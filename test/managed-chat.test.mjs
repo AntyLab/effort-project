@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createManagedChat } from '../src/integrations/managed-chat.mjs';
 
+// Pin a plan with Fable so the developer's own Claude account cannot change results; subprocesses inherit it.
+process.env.EFFORT_CLAUDE_PLAN = 'max';
+
 const SESSION = '12345678-1234-4234-8234-123456789abc';
 const OTHER_SESSION = '87654321-1234-4234-8234-123456789abc';
 const DEFAULT_MODEL = 'claude-sonnet-4-6';
@@ -322,4 +325,17 @@ test('by default a fast pick runs on the daily model at medium effort', async (t
   assert.equal(result.decision.tier, 'daily');
   assert.equal(result.decision.modelSelection, 'automatic');
   assert.throws(() => createManagedChat({ adapter, cwd, allowFast: 'yes' }), /allowFast/);
+});
+
+test('a Claude frontier turn uses Opus on a plan without Fable; pins and routing tables still win', async (t) => {
+  const pro = await fixture(t, { env: { EFFORT_CLAUDE_PLAN: 'pro' } });
+  const routed = await pro.chat.submit('Investigate a regression across the permission system.');
+  assert.equal(pro.calls[0].model, 'opus'); assert.equal(pro.calls[0].effort, 'high');
+  assert.equal(routed.decision.tier, 'frontier'); assert.equal(routed.decision.modelSelection, 'automatic');
+  const daily = await fixture(t, { env: { EFFORT_CLAUDE_PLAN: 'pro' } });
+  await daily.chat.submit('Add a settings page with a dark mode toggle.');
+  assert.equal(daily.calls[0].model, 'sonnet');
+  const pinned = await fixture(t, { env: { EFFORT_CLAUDE_PLAN: 'pro' }, model: 'fable' });
+  await pinned.chat.submit('Investigate a regression across the permission system.');
+  assert.equal(pinned.calls[0].model, 'fable');
 });

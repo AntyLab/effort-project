@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAutomaticRouter, validateModelMap } from '../src/automatic.mjs';
 
+// Pin a plan with Fable so the developer's own Claude account cannot change results; subprocesses inherit it.
+process.env.EFFORT_CLAUDE_PLAN = 'max';
+
 const request = (router, prompt, options = {}) => router.decide({ sessionId: 'a', model: 'test-model', supportedEfforts: ['low', 'medium', 'high'], prompt, ...options });
 // Most tests below cover hysteresis with fast picks, which automatic routing
 // makes only when the user allows the fast tier.

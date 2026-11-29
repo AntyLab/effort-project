@@ -6,6 +6,9 @@ import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
+// Pin a plan with Fable so the developer's own Claude account cannot change results; subprocesses inherit it.
+process.env.EFFORT_CLAUDE_PLAN = 'max';
+
 const cli = fileURLToPath(new URL('../bin/effort.mjs', import.meta.url));
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -294,4 +297,20 @@ test('Windows hints at a removed separator only where one could have been', { sk
   assert.equal(typo.status, 1);
   assert.match(typo.stderr, /Unknown option '--provder'/);
   assert.doesNotMatch(typo.stderr, /PowerShell/);
+});
+
+test('run dry-run picks Opus instead of Fable for a Claude frontier task on a plan without Fable', async (t) => {
+  const f = await fixture(t);
+  const base = ['run', 'Investigate a security regression', '--provider', 'claude', '--cwd', f.cwd, '--dry-run'];
+  const withFable = JSON.parse(f.invoke(base).stdout);
+  assert.equal(withFable.model, 'fable'); assert.equal(withFable.tier, 'frontier'); assert.equal(withFable.effort, 'high');
+  for (const plan of ['pro', 'free']) {
+    const without = JSON.parse(f.invoke(base, { EFFORT_CLAUDE_PLAN: plan }).stdout);
+    assert.equal(without.model, 'opus'); assert.equal(without.tier, 'frontier'); assert.equal(without.effort, 'high');
+    assert.equal(without.modelSelection, 'automatic');
+  }
+  assert.equal(JSON.parse(f.invoke([...base, '--model', 'fable'], { EFFORT_CLAUDE_PLAN: 'pro' }).stdout).model, 'fable', 'a pin wins');
+  assert.equal(JSON.parse(f.invoke(['run', 'Add a settings page', '--provider', 'claude', '--cwd', f.cwd, '--dry-run'], { EFFORT_CLAUDE_PLAN: 'pro' }).stdout).model, 'sonnet');
+  const codex = JSON.parse(f.invoke(['run', 'Investigate a security regression', '--provider', 'codex', '--cwd', f.cwd, '--dry-run'], { EFFORT_CLAUDE_PLAN: 'pro' }).stdout);
+  assert.equal(codex.model, 'gpt-6.2-astra', 'other providers ignore the Claude plan');
 });
