@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { MAX_INPUT_BYTES, MAX_TRANSCRIPT_BYTES, promptAdvice, runPromptHook } from '../src/integrations/claude-code-hook.mjs';
+import { MAX_INPUT_BYTES, MAX_TRANSCRIPT_BYTES, NO_FABLE_FRONTIER, claudePlan, promptAdvice, runPromptHook } from '../src/integrations/claude-code-hook.mjs';
 import { toolDefinitions } from '../src/mcp.mjs';
 import { MODELS } from '../src/policy.mjs';
 
@@ -69,7 +69,7 @@ async function tempProject(t) {
 function runProcess(args, { input = '', env = {}, cwd = root } = {}) {
   return new Promise((done, fail) => {
     const started = performance.now();
-    const child = spawn(process.execPath, args, { cwd, env: { ...process.env, EFFORT_AUTO_ROUTE: '', EFFORT_ALLOW_FAST: '', ...env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(process.execPath, args, { cwd, env: { ...process.env, EFFORT_AUTO_ROUTE: '', EFFORT_ALLOW_FAST: '', EFFORT_CLAUDE_PLAN: 'max', ...env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8').on('data', (data) => { stdout += data; });
     child.stderr.setEncoding('utf8').on('data', (data) => { stderr += data; });
@@ -177,15 +177,15 @@ test('the explain skill pre-approves only the bundled recommendation tool', asyn
   assert.ok(body.includes(fields['allowed-tools']) && body.includes('$ARGUMENTS') && body.includes('effort-project:route-fast') && body.includes('effort-project:route-frontier') && body.includes('effort-project:route-hard'));
 });
 
-test('route skills declare the policy models, effort and exactly two forks', async () => {
-  for (const [route, tier, effort] of [['fast', 'fast', 'low'], ['frontier', 'frontier', 'high'], ['hard', null, 'high']]) {
+test('route skills declare the policy models, effort and exactly three forks', async () => {
+  for (const [route, tier, effort] of [['fast', 'fast', 'low'], ['frontier', 'frontier', 'high'], ['frontier-opus', 'opus', 'xhigh'], ['hard', null, 'high']]) {
     const { fields, body } = frontmatter(await readFile(join(root, 'skills', `route-${route}`, 'SKILL.md'), 'utf8'));
     assert.equal(fields.name, `route-${route}`);
     assert.match(fields.description, /Invoke only when an Effort Project hook message asks for this skill/);
     assert.equal(fields.effort, effort);
     assert.deepEqual(Object.keys(fields).sort(), tier
       ? ['context', 'description', 'effort', 'model', 'name'] : ['description', 'effort', 'name']);
-    assert.equal(fields.model, tier ? MODELS.claude[tier] : undefined);
+    assert.equal(fields.model, tier === 'opus' ? NO_FABLE_FRONTIER.model : tier ? MODELS.claude[tier] : undefined);
     assert.equal(fields.context, tier ? 'fork' : undefined);
     if (tier) {
       assert.match(body, /Carry out the request below exactly as written/);
@@ -389,7 +389,7 @@ test('runPromptHook prints routing context and systemMessage JSON and fails open
     sink.text = '';
     return sink;
   };
-  const options = { env: { EFFORT_AUTO_ROUTE: '1' } };
+  const options = { env: { EFFORT_AUTO_ROUTE: '1', EFFORT_CLAUDE_PLAN: 'max' } };
   let stdout = capture(), stderr = capture();
   assertRoute(await runPromptHook({ ...options, stdin: Readable.from([JSON.stringify(hookEvent(RACE, root))]), stdout, stderr }), 'frontier');
   assertRoute(JSON.parse(stdout.text), 'frontier');
@@ -577,4 +577,45 @@ test('an installed copy of the plugin root runs without the rest of the checkout
   await cp(join(root, 'hooks'), join(damaged, 'hooks'), { recursive: true });
   const broken = await runProcess([join(damaged, 'hooks', 'prompt-advice.mjs')], { input: JSON.stringify(hookEvent(RACE, cwd)), cwd });
   assert.deepEqual({ code: broken.code, stdout: broken.stdout, stderr: broken.stderr }, { code: 0, stdout: '', stderr: '' });
+});
+
+test('on a plan without Fable the frontier tier suggests and routes to Opus at xhigh; other tiers are unchanged', () => {
+  const note = " Fable isn't included in your plan.";
+  for (const plan of ['pro', 'free']) {
+    assert.deepEqual(promptAdvice(hookEvent(RACE, root), { plan }),
+      { systemMessage: `Effort suggests opus · xhigh effort for this prompt (/model opus, /effort xhigh).${note}` });
+    const routed = promptAdvice(hookEvent(RACE, root), { plan, env: { EFFORT_AUTO_ROUTE: '1' } });
+    assert.equal(routed.systemMessage, `Effort: opus at xhigh effort for this prompt.${note}`);
+    assert.ok(routed.hookSpecificOutput.additionalContext.includes('skill "effort-project:route-frontier-opus"'));
+    assertSuggestion(promptAdvice(hookEvent(PLAIN, root), { plan }), 'daily', 'medium');
+    assertRoute(promptAdvice(hookEvent(HARD, root), { plan, env: { EFFORT_AUTO_ROUTE: '1' } }), 'hard');
+  }
+  for (const plan of ['max', 'ultra', 'team', null]) {
+    assertSuggestion(promptAdvice(hookEvent(RACE, root), { plan }), 'frontier', 'high');
+    assertRoute(promptAdvice(hookEvent(RACE, root), { plan, env: { EFFORT_AUTO_ROUTE: '1' } }), 'frontier');
+  }
+});
+
+test('claudePlan prefers EFFORT_CLAUDE_PLAN, then reads only the cached organization type, and fails open', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'effort-plan-'));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  assert.equal(await claudePlan({ CLAUDE_CONFIG_DIR: dir }), null, 'no config file');
+  await writeFile(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationType: 'claude_pro', emailAddress: 'private@example.com' } }));
+  assert.equal(await claudePlan({ CLAUDE_CONFIG_DIR: dir }), 'pro');
+  assert.equal(await claudePlan({ CLAUDE_CONFIG_DIR: dir, EFFORT_CLAUDE_PLAN: ' Max ' }), 'max');
+  await writeFile(join(dir, '.claude.json'), '{not json');
+  assert.equal(await claudePlan({ CLAUDE_CONFIG_DIR: dir }), null, 'malformed config');
+  await writeFile(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationType: 42 } }));
+  assert.equal(await claudePlan({ CLAUDE_CONFIG_DIR: dir }), null, 'non-string type');
+});
+
+test('the hook process detects a Pro plan from the Claude config and never prints the account', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'effort-plan-hook-'));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  await writeFile(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationType: 'claude_pro', emailAddress: 'private@example.com' } }));
+  const result = await runHook(hookEvent(RACE, root), { env: { EFFORT_CLAUDE_PLAN: '', CLAUDE_CONFIG_DIR: dir, EFFORT_AUTO_ROUTE: '1' } });
+  assert.equal(result.code, 0);
+  const advice = JSON.parse(result.stdout);
+  assert.ok(advice.hookSpecificOutput.additionalContext.includes('route-frontier-opus'));
+  assert.ok(!(result.stdout + result.stderr).includes('private@example.com'));
 });

@@ -37,6 +37,14 @@ A low-effort pick, the fast tier, also shows only the suggestion line unless you
 
 With both set, a low-effort pick asks Claude to invoke `effort-project:route-fast` in a fork on Haiku at low effort. The fast tier is opt-in because it saved cents per task in the benchmarks, while a wrong pick of it failed silently. See [model routing](automatic.md#allowing-the-fast-tier).
 
+### Plans without Fable
+
+On Claude Pro (and Free), Fable runs on paid usage credits from the first token. When the hook sees one of those plans, a frontier pick becomes Opus at xhigh effort: the suggestion line reads `Effort suggests opus · xhigh effort for this prompt (/model opus, /effort xhigh). Fable isn't included in your plan.`, and with routing enabled Claude invokes `effort-project:route-frontier-opus`, a fork on Opus at xhigh. Other tiers are unchanged.
+
+Opus at xhigh is the choice because, on the Artificial Analysis Intelligence Index v5 (November 2026), Opus 5.5 scores 58 at xhigh and 58 to 59 at max, about the same as Fable 5.2 at medium (56) and below Fable at high (62); max costs far more for at most a point. That index is a general benchmark, not a coding benchmark of Effort's own.
+
+The hook takes the plan from `EFFORT_CLAUDE_PLAN` in Claude Code's settings env when it is set (for example `pro` or `max`). Otherwise it reads `oauthAccount.organizationType` from Claude Code's `.claude.json` (in `CLAUDE_CONFIG_DIR` when that is set, else your home folder), where a Pro account has `claude_pro`. That file is undocumented and can change; when the field is missing or unreadable the hook keeps Fable. Only `pro` and `free` count as plans without Fable. If your plan, such as a standard Team seat, also bills Fable as credits, set `EFFORT_CLAUDE_PLAN=pro`.
+
 A hook cannot set model or effort directly. Opt-in routing adds an instruction for Claude to invoke the appropriate skill and retains the routing message, such as `Effort: haiku at low effort for this prompt.` The fork skills select their worker's model and effort; the main-conversation skill sets effort only.
 
 Historical headless functional checks on Claude Code 2.1.310 verified the fast and frontier fork routes and an ordinary prompt left on the session's settings. A separate probe verified a non-forked skill's effort change. The November 16 record below describes these checks; the older checks describe the earlier advisory implementation. These records predate the current suggestion-only default and transcript follow-up support.
@@ -47,7 +55,7 @@ Historical headless functional checks on Claude Code 2.1.310 verified the fast a
 | --- | --- | --- |
 | `UserPromptSubmit` hook | Shows one short model and effort suggestion for each eligible prompt; skill routing is opt-in | None by default; a short instruction in `additionalContext` for low/high when routing is enabled |
 | `effort` MCP server | Effort's existing stdio server (`bin/effort.mjs mcp`) with the read-only `effort_recommend`, `effort_observe` and `effort_capabilities` tools | Tool definitions, which Claude Code defers through MCP tool search on supported models |
-| Routing skills | `route-fast` and `route-frontier` run the request in a fork; `route-hard` sets effort in the main conversation | Skill descriptions, the invoked body, and any context Claude passes to a fork |
+| Routing skills | `route-fast`, `route-frontier` and `route-frontier-opus` (plans without Fable) run the request in a fork; `route-hard` sets effort in the main conversation | Skill descriptions, the invoked body, and any context Claude passes to a fork |
 | `explain` skill | Run `/effort-project:explain [task text]`, or ask why Effort made a suggestion. Claude calls `effort_recommend` and explains the model, effort and reasons | Skill description and the invoked body |
 
 ## Install
@@ -96,6 +104,7 @@ The rules are a transparent keyword and length heuristic with low confidence. Th
 
 - The prompt stays in the hook's memory. It is not written to disk, logged, echoed in the output or sent anywhere. The hook makes no network requests and starts no processes.
 - For short follow-ups only, the hook reads at most the last 4 MiB of the absolute `transcript_path` supplied by Claude Code. This local read is read-only; transcript text is never stored, logged, copied into output or sent anywhere. The hook does not scan the working directory.
+- To find your plan the hook reads Claude Code's local `.claude.json` once per prompt, unless `EFFORT_CLAUDE_PLAN` is set. It keeps only `oauthAccount.organizationType` and never stores, logs or prints anything else from that file, which also holds your account details. Files over 16 MiB are skipped.
 - The default output contains only a short `systemMessage`. Opt-in routing adds a fixed instruction in `hookSpecificOutput.additionalContext` for low/high. Neither contains prompt text. With routing enabled, Claude passes the request and any needed earlier context to the skill after reading the instruction.
 - After an unexpected internal error the hook writes one fixed line to stderr, `effort-project: prompt advice skipped after an internal error.`, which appears only in Claude Code's debug log. It never prints error details, because parser errors can quote the input.
 - The plugin stores nothing of its own and does not use `${CLAUDE_PLUGIN_DATA}`. The MCP server is Effort's existing advisory server. See [desktop integration](desktop.md).

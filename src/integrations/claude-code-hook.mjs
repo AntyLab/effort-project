@@ -1,5 +1,6 @@
-import { open, stat } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { open, readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { MODELS, recommend, enabledFlag, fastAllowed } from '../policy.mjs';
 
 // Claude Code UserPromptSubmit suggestions, with skill-based routing by opt-in.
@@ -13,6 +14,13 @@ export const MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024;
 // Only lines that can be user entries are parsed; the large entries are skipped as text.
 const USER_ENTRY = /"type"\s*:\s*"user"/;
 export const MAX_INPUT_BYTES = 1_048_576;
+// On these plans Fable runs on paid usage credits from the first token, so the
+// frontier tier uses Opus instead. Artificial Analysis Intelligence Index v5
+// (Nov 2026): Opus 5.5 scores 58 at xhigh and 58-59 at max, about Fable 5.2 at
+// medium (56); max costs far more for at most a point.
+const FABLE_EXCLUDED_PLANS = new Set(['pro', 'free']);
+export const NO_FABLE_FRONTIER = Object.freeze({ model: 'opus', effort: 'xhigh' });
+const MAX_CONFIG_BYTES = 16 * 1024 * 1024;
 
 function eligiblePrompt(event) {
   if (!event || typeof event !== 'object' || Array.isArray(event)) return false;
@@ -32,7 +40,7 @@ const shortFollowUp = (prompt, suggested) => prompt.trim().length <= 80 && !hasS
  * Pure advice from the prompt, explicit environment and earlier eligible prompts
  * (newest first). No repository facts, event effort or $CLAUDE_EFFORT are used.
  */
-export function promptAdvice(event, { env = {}, previousPrompts = [] } = {}) {
+export function promptAdvice(event, { env = {}, previousPrompts = [], plan = null } = {}) {
   if (!eligiblePrompt(event)) return null;
   const { prompt } = event;
   let suggested;
@@ -47,23 +55,44 @@ export function promptAdvice(event, { env = {}, previousPrompts = [] } = {}) {
       break;
     }
   }
-  const suffix = inherited ? ' Based on your earlier request.' : '';
+  const noFable = suggested.tier === 'frontier' && FABLE_EXCLUDED_PLANS.has(plan);
+  const suffix = (noFable ? " Fable isn't included in your plan." : '') + (inherited ? ' Based on your earlier request.' : '');
   // A fast pick is shown as a suggestion; it routes to the fast fork only when
   // EFFORT_ALLOW_FAST allows it as well as EFFORT_AUTO_ROUTE.
   const heldFast = suggested.effort === 'low' && !fastAllowed(env);
   if (!enabledFlag(env.EFFORT_AUTO_ROUTE) || suggested.effort === 'medium' || heldFast) {
-    const model = MODELS.claude[suggested.tier];
-    return { systemMessage: `Effort suggests ${model} · ${suggested.effort} effort for this prompt (/model ${model}, /effort ${suggested.effort}).${suffix}` };
+    const { model, effort } = noFable ? NO_FABLE_FRONTIER : { model: MODELS.claude[suggested.tier], effort: suggested.effort };
+    return { systemMessage: `Effort suggests ${model} · ${effort} effort for this prompt (/model ${model}, /effort ${effort}).${suffix}` };
   }
   const tier = suggested.effort === 'low' ? 'fast' : suggested.tier === 'frontier' ? 'frontier' : null;
-  const skill = `effort-project:route-${tier ?? 'hard'}`;
+  const skill = `effort-project:route-${tier ?? 'hard'}${noFable ? '-opus' : ''}`;
   const additionalContext = tier
     ? `Effort Project hook: Do not carry out the request yourself. Invoke the Skill tool with skill "${skill}", passing the user's request verbatim as its arguments plus any earlier conversation context the worker needs. Then relay the result to the user.`
     : `Effort Project hook: Before anything else, invoke the Skill tool with skill "${skill}", then carry out the user's request as written.`;
-  const systemMessage = tier
-    ? `Effort: ${MODELS.claude[tier]} at ${suggested.effort} effort for this prompt.`
+  const systemMessage = noFable
+    ? `Effort: ${NO_FABLE_FRONTIER.model} at ${NO_FABLE_FRONTIER.effort} effort for this prompt.`
+    : tier ? `Effort: ${MODELS.claude[tier]} at ${suggested.effort} effort for this prompt.`
     : 'Effort: high effort for this prompt.';
   return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext }, systemMessage: systemMessage + suffix };
+}
+
+/**
+ * The Claude plan: EFFORT_CLAUDE_PLAN, else the organization type Claude Code
+ * caches in .claude.json (undocumented; "claude_pro" becomes "pro"). Only that
+ * field is read and nothing else from the file is kept. Null when unknown.
+ */
+export async function claudePlan(env = {}) {
+  const override = String(env.EFFORT_CLAUDE_PLAN ?? '').trim().toLowerCase();
+  if (override) return override;
+  try {
+    const path = join(env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json');
+    const info = await stat(path);
+    if (!info.isFile() || info.size > MAX_CONFIG_BYTES) return null;
+    const type = JSON.parse(await readFile(path, 'utf8'))?.oauthAccount?.organizationType;
+    return typeof type === 'string' ? type.trim().toLowerCase().replace(/^claude_/, '') : null;
+  } catch {
+    return null; // Unknown plan keeps the built-in models.
+  }
 }
 
 async function previousPrompts(event) {
@@ -140,7 +169,7 @@ export async function runPromptHook({
     if (!text) return null;
     let event;
     try { event = JSON.parse(text); } catch { return null; }
-    const advice = promptAdvice(event, { env, previousPrompts: await previousPrompts(event) });
+    const advice = promptAdvice(event, { env, previousPrompts: await previousPrompts(event), plan: await claudePlan(env) });
     if (advice) await write(stdout, JSON.stringify(advice) + '\n');
     return advice;
   } catch {
