@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The Claude Code plugin checks your Claude plan. On Pro and Free, where Fable runs on paid usage credits from the first token, a frontier pick is suggested and routed as Opus at xhigh effort through a new `route-frontier-opus` fork skill instead of Fable at high. The plan comes from `EFFORT_CLAUDE_PLAN`, else from the organization type Claude Code caches in `.claude.json`; when it is unknown, nothing changes. The choice follows the Artificial Analysis Intelligence Index v5, where Opus 5.5 at xhigh (58) scores about the same as Fable 5.2 at medium (56). `effort run`, `effort auto claude` and the MCP tools do not check the plan yet.
 - Results of the private held-out corpus's first three rounds on Claude on Windows, in [bench/PILOT.md](bench/PILOT.md#held-out-rounds-1-to-3-on-claude-windows-2026-11-19): 60 tasks the rules had never met. Routing cost about a tenth of always using the frontier model and 17% more than the daily model. It passed as many tasks as the daily model (57 of 60) and one fewer than the frontier model; both differences are inconclusive. The rules never picked a setting below the daily model's; the routed arms' failures were tasks every arm failed, or run-to-run variation at a Sonnet setting that passed the same task in another arm.
 
 ### Changed
