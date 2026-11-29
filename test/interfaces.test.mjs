@@ -10,6 +10,9 @@ import { Store } from '../src/store.mjs';
 import { handleRpc } from '../src/mcp.mjs';
 import { startDashboard } from '../src/server.mjs';
 
+// Pin a plan with Fable so the developer's own Claude account cannot change results; subprocesses inherit it.
+process.env.EFFORT_CLAUDE_PLAN = 'max';
+
 const rpc=(method,params)=>({jsonrpc:'2.0',id:1,method,params});
 const {version}=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
 test('MCP negotiation, discovery, error handling, and advisory semantics',()=>{

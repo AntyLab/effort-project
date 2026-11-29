@@ -9,6 +9,9 @@ import { Store } from '../src/store.mjs';
 import { verify, failureFingerprint } from '../src/verify.mjs';
 import { runTask, checkRunOptions } from '../src/runner.mjs';
 
+// Pin a plan with Fable so the developer's own Claude account cannot change results; subprocesses inherit it.
+process.env.EFFORT_CLAUDE_PLAN = 'max';
+
 test('unknown tasks remain uncertain and mechanical requests can start low',()=>{
   assert.equal(recommend({prompt:'Do this task'}).effort,'medium');
   assert.equal(recommend({prompt:'Rename this local variable'}).effort,'low');
@@ -469,4 +472,13 @@ test('a Claude turn limit reaches every attempt and is refused for other adapter
   for(const maxTurns of [0,51,2.5,'5'])await assert.rejects(runTask({prompt:'Rename',cwd:f.cwd,maxTurns},{...f,adapter:claude}),/maxTurns must be/);
   await assert.rejects(runTask({prompt:'Rename',cwd:f.cwd,maxTurns:5},{...f}),/only to the Claude adapter/);
   assert.equal(calls.length,2);
+});
+test('a Claude frontier run uses Opus on a plan without Fable and keeps a pinned model',async()=>{
+  for(const [env,options,expected] of [[{EFFORT_CLAUDE_PLAN:'pro'},{model:'auto'},'opus'],[{EFFORT_CLAUDE_PLAN:'max'},{model:'auto'},'fable'],[{EFFORT_CLAUDE_PLAN:'pro'},{model:'fable'},'fable']]){
+    const calls=[];const f=await fixture(async o=>{calls.push(o);return completed;});
+    f.adapter.capabilities.id='claude';
+    const result=await runTask({prompt:'Investigate an intermittent race condition in the auth token refresh',cwd:f.cwd,env,verify:['fake-check'],...options},{...f,verifyFn:async()=>({status:'passed',exitCode:0})});
+    assert.equal(calls[0].model,expected);assert.equal(calls[0].effort,'high');
+    assert.equal(result.task.model,expected);assert.equal(result.task.tier,'frontier');
+  }
 });

@@ -36,6 +36,9 @@ function withoutPath(directory) {
 const CLAUDE_FLAGS = '--print --output-format --verbose --effort --resume --restricted --safe-mode --permission-mode --permission-prompts --tools --allowedTools --disallowedTools --strict-mcp-config --mcp-config --settings --setting-sources --disable-slash-commands --no-chrome --max-turns --model --append-system-prompt';
 const STUB_CLAUDE = `import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+
+// Pin a plan with Fable so the developer's own Claude account cannot change results; subprocesses inherit it.
+process.env.EFFORT_CLAUDE_PLAN = 'max';
 const args = process.argv.slice(2);
 if (args.includes('--version')) { process.stdout.write('2.1.299 (Claude Code)\\n'); process.exit(0); }
 if (args.includes('--help')) { process.stdout.write('${CLAUDE_FLAGS}\\n'); process.exit(0); }

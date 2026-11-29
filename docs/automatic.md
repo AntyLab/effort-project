@@ -114,6 +114,8 @@ The fast tier is opt-in because of what the benchmarks found ([bench/PILOT.md](.
 | Codex | gpt-6-luna | gpt-6.2-sol | gpt-6.2-astra |
 | Gemini | gemini-4-hydrogen | gemini-4-argon | gemini-4-argon |
 
+On Claude plans without Fable (Pro and Free), where Fable runs on paid usage credits from the first token, an automatic Claude frontier pick in `effort run`, `effort auto claude` and `effort run --dry-run` uses `opus` instead, at the effort the rules chose (high). The managed Claude adapter supports low, medium and high only, so it does not use the plugin's xhigh. The plan comes from `EFFORT_CLAUDE_PLAN`, else from Claude Code's `.claude.json`, as described in [plans without Fable](claude-code-plugin.md#plans-without-fable). A pin or routing table still wins.
+
 A `--model MODEL_ID` pin wins. In `effort auto`, a `--routing-config` effort-to-model table comes next, followed by the built-in tier choice, then the current/default model. OpenCode keeps its selected model, and the Claude Code plugin uses its skills rather than this table.
 
 To override the built-in choices in an automatic session, create a JSON file with exact model IDs:

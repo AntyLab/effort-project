@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 import { spawnSync } from 'node:child_process';
 import { recommend, chooseModel, fastAllowed, LEVELS } from '../src/policy.mjs';
+import { planModel } from '../src/claude-plan.mjs';
 import { repositoryFacts } from '../src/repository.mjs';
 import { Store } from '../src/store.mjs';
 import { runTask, checkRunOptions } from '../src/runner.mjs';
@@ -166,7 +167,7 @@ async function main(){
     if(values['dry-run']){
       checkRunOptions(options,{adapter}); // The same checks the real run makes, including that the verification command can start.
       const recommendation=recommend({prompt,provider:values.provider,facts:await repositoryFacts(cwd,prompt),maxEffort:options.maxEffort,allowFast:options.allowFast});
-      const model=options.model==='auto'?chooseModel(adapter.capabilities.id,recommendation.tier):options.model;
+      const model=options.model==='auto'?await planModel(adapter.capabilities.id,chooseModel(adapter.capabilities.id,recommendation.tier)):options.model;
       return print({provider:values.provider,model:model??'provider default',tier:recommendation.tier,modelSelection:options.model==='auto'&&model!==undefined?'automatic':model!==undefined?'pinned':'default',effort:options.effort==='auto'?recommendation.effort:options.effort,allowWrite:options.allowWrite,verification:options.verify??null,maxAttempts:options.maxAttempts,timeoutMs:options.timeoutMs,verifyTimeoutMs:options.verifyTimeoutMs??null,willExecute:false,recommendation},true);
     }
     const store=await new Store().initialize();

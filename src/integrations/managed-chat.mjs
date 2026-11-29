@@ -1,6 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { createAutomaticRouter } from '../automatic.mjs';
 import { chooseModel, LEVELS, MODELS } from '../policy.mjs';
+import { planModel } from '../claude-plan.mjs';
 import { repositoryFacts } from '../repository.mjs';
 
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/[\]-]{0,199}$/;
@@ -109,7 +110,7 @@ export function createManagedChat({ adapter, cwd, model, models, effort = 'auto'
         return envelope({ decision, requestedEffort, facts, code: 'unsupported_effort',
           text: 'No supported effort can be selected within the configured bounds. No provider turn was started.' });
       }
-      const automaticModel = chooseModel(provider, decision.tier);
+      const automaticModel = await planModel(provider, chooseModel(provider, decision.tier), { ...process.env, ...env });
       requestedModel = model ?? table[requestedEffort] ?? automaticModel ?? currentModel ?? null;
       const modelSelection = model !== undefined ? 'pinned' : table[requestedEffort] !== undefined ? 'mapped' : automaticModel !== undefined ? 'automatic' : 'default';
       decision = { ...decision, model: requestedModel, modelSelection };
